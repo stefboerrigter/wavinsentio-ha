@@ -34,6 +34,6 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install test dependencies
-        run: pip install pytest pytest-homeassistant-custom-component
+        run: pip install pytest pytest-homeassistant-custom-component WavinSentioModbus
       - name: Run tests
         run: pytest tests
