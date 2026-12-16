@@ -1,5 +1,6 @@
 import logging
 
+from functools import partial
 from typing import Any, Dict, Optional
 
 from homeassistant import config_entries
@@ -115,7 +116,15 @@ class WavinSentioConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         _LOGGER.debug("Got here with data {0}".format(input_data))
         try:
             api = await self.hass.async_add_executor_job(
-                SentioModbus, self.data[CONF_TYPE], self.data[CONF_HOST], self.data[CONF_PORT], self.data[CONF_SLAVE], 0, logging.DEBUG
+                partial(
+                    SentioModbus,
+                    self.data[CONF_TYPE],
+                    self.data[CONF_HOST],
+                    _baudrate=self.data[CONF_PORT],
+                    _Device_Id=self.data[CONF_SLAVE],
+                    _port=self.data[CONF_PORT],
+                    _loglevel=logging.DEBUG,
+                )
             )
 
             status = await self.hass.async_add_executor_job(api.connect)

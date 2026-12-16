@@ -61,7 +61,14 @@ class SentioApiHandler:
         self._initialized = False
         self._value = 0
         self._hass = hass
-        self._api = SentioModbus(ModbusType(type), host, port, slave, 0, loglevel)
+        self._api = SentioModbus(
+            ModbusType(type),
+            host,
+            _baudrate=port,
+            _Device_Id=slave,
+            _port=port,
+            _loglevel=loglevel,
+        )
         self.coordinator = None
         _LOGGER.debug("Sentio API class {0}".format(self._value))
 
