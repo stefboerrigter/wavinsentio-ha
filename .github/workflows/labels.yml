@@ -1,0 +1,130 @@
+name: Validate Labels
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ensure-labels:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Ensure release labels exist
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 #v9.0.0
+        with:
+          script: |
+            const labels = [
+              { name: 'release:major', color: 'B60205', description: 'Major version bump' },
+              { name: 'release:minor', color: 'FBCA04', description: 'Minor version bump' },
+              { name: 'release:patch', color: '0E8A16', description: 'Patch version bump' },
+            ];
+            for (const label of labels) {
+              try {
+                await github.rest.issues.getLabel({ ...context.repo, name: label.name });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                await github.rest.issues.createLabel({ ...context.repo, ...label });
+                core.info(`Created '${label.name}'`);
+              }
+            }
+
+  validate-label:
+    needs: ensure-labels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release label
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 #v9.0.0
+        with:
+          script: |
+            const releaseLabels = ['release:major', 'release:minor', 'release:patch'];
+            const found = (context.payload.pull_request.labels || [])
+              .map((l) => l.name)
+              .filter((n) => releaseLabels.includes(n));
+            if (found.length === 0) {
+              core.setFailed('PR must have exactly one release label: release:major, release:minor, or release:patch');
+            } else if (found.length > 1) {
+              core.setFailed(`PR has multiple release labels: ${found.join(', ')}`);
+            } else {
+              core.info(`Valid release label found: ${found[0]}`);
+            }
+
+  bump-version:
+    needs: validate-label
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.VERSION_BOT_TOKEN || github.token }}
+
+      - name: Write the next version into the HA manifest
+        id: bump
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 #v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const MANIFEST = 'custom_components/wavinsentiomodbus/manifest.json';
+
+            const parse = (s) => {
+              const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(s).trim());
+              return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+            };
+            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+            const levels = (context.payload.pull_request.labels || [])
+              .map((l) => l.name)
+              .filter((n) => ['release:major', 'release:minor', 'release:patch'].includes(n));
+            if (levels.length !== 1) {
+              core.setFailed(`Expected exactly one release label, found: ${levels.join(', ') || '(none)'}`);
+              return;
+            }
+            const level = levels[0].split(':')[1];
+
+            const tags = await github.paginate(github.rest.repos.listTags, { ...context.repo, per_page: 100 });
+            let current = [0, 0, 0];
+            for (const t of tags) {
+              const v = parse(t.name);
+              if (v && cmp(v, current) > 0) current = v;
+            }
+
+            const next = level === 'major' ? [current[0] + 1, 0, 0]
+                       : level === 'minor' ? [current[0], current[1] + 1, 0]
+                       : [current[0], current[1], current[2] + 1];
+            const version = next.join('.');
+
+            const text = fs.readFileSync(MANIFEST, 'utf8');
+            const updated = text.replace(/("version"\s*:\s*")[^"]*(")/, `$1${version}$2`);
+            if (updated === text) {
+              core.info(`Manifest already at ${version}`);
+            } else {
+              fs.writeFileSync(MANIFEST, updated);
+            }
+            core.setOutput('changed', String(updated !== text));
+            core.setOutput('version', version);
+            core.info(`PR #${context.payload.pull_request.number}: ${current.join('.')} -> ${version} (${level})`);
+
+      - name: Commit the bumped version to the PR branch
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          BUMP_VERSION: ${{ steps.bump.outputs.version }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(release): set version to ${BUMP_VERSION}"
+          git push origin "HEAD:${HEAD_REF}"
