@@ -226,12 +226,6 @@ class WavinSentioEntity(CoordinatorEntity, ClimateEntity):
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
             return
         _LOGGER.debug("--------------------> Set Temperature {0}".format(temperature))
-        if self._hvac_mode == HVACMode.AUTO:
-            temp_room = self._dataservice.get_room(self._roomcode)
-            if temp_room is not None:
-                await self.hass.async_add_executor_job(
-                    temp_room.setRoomMode, SentioRoomMode.MANUAL
-                )
         await self._dataservice.set_new_temperature(self._roomcode, temperature)
         await self._dataservice.coordinator.async_request_refresh()
 
